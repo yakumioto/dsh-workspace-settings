@@ -20,21 +20,29 @@ assert.ok(read(icon).length > 0, 'icon file')
 assert.ok(statSync(new URL(icon, root)).size <= 256 * 1024, 'icon size limit')
 
 // Display text comes from locale files, never from the package name.
+const titles = { en: 'Workspace settings', zh: '工作区设置' }
 for (const language of ['en', 'zh']) {
   const meta = JSON.parse(read(`locale/${language}.json`)).meta
-  assert.equal(meta?.title, 'Workspace Model', `${language} meta.title`)
+  assert.equal(meta?.title, titles[language], `${language} meta.title`)
   assert.ok(meta.description.trim().length > 0, `${language} meta.description`)
 }
 
 // The patch mounts the Host half under the package's own name.
 const patch = read('cordis.patch.yml')
-assert.match(patch, /id:\s*workspace-model/, 'patch entry id')
+assert.match(patch, /id:\s*workspace-settings/, 'patch entry id')
 assert.ok(patch.includes(`name: '${manifest.name}'`), 'patch entry name')
+assert.match(patch, /config:\s*\n\s*workspaces:\s*\[\]/, 'patch default config')
 
 // The browser half must register under the package name the Loader resolves.
 assert.ok(
   read('client/client.js').includes(`id: '${manifest.name}'`),
   'client bundle loader id',
+)
+
+// The settings namespace is the patch entry id; both halves have to agree.
+assert.ok(
+  read('client/client.js').includes("SETTINGS_NS = 'workspace-settings'"),
+  'client settings namespace',
 )
 
 console.log('MANIFEST PASS', { name: manifest.name, version: manifest.version })

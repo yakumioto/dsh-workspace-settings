@@ -1,30 +1,30 @@
 /**
- * Browser half of the per-workspace default model plugin.
+ * Browser half of the per-workspace settings plugin.
  *
- * Adds "默认模型…" to a workspace's context menu. The dialog reads the live
- * model catalog and the plugin's settings namespace, then writes one array:
- * the workspace is present when it has an override and absent when it should
- * follow the deployment default.
+ * Adds "工作区设置…" to a workspace's context menu. The dialog reads the live
+ * model catalog and the plugin's settings namespace, then writes one array of
+ * workspace records: a record keeps its other fields and gains or drops its
+ * `defaultModel` as the person picks or clears a model.
  *
- * @module @yakumioto/dsh-workspace-model/client
+ * @module @yakumioto/dsh-workspace-settings/client
  */
 window.__ModuleLoader__.load({
-  id: '@yakumioto/dsh-workspace-model',
+  id: '@yakumioto/dsh-workspace-settings',
   factory: (require) => {
     const React = require('react')
     const { Button, Modal, IconDataOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const h = React.createElement
     const SEP = '\u0000'
-    const LOCALE_NS = 'workspace-model'
-    const SETTINGS_NS = 'workspace-model'
+    const LOCALE_NS = 'workspace-settings'
+    const SETTINGS_NS = 'workspace-settings'
 
     const zh = {
-      'menu.open': '默认模型',
-      'dialog.title': '设置默认模型',
-      'dialog.hint': '「{name}」新建的会话会使用这里选的模型。',
+      'menu.open': '工作区设置…',
+      'dialog.title': '工作区设置',
+      'dialog.hint': '「{name}」新建的会话会使用这里选的默认模型。',
       'dialog.follow': '跟随全局默认（{model}）',
-      'dialog.model': '模型',
+      'dialog.model': '默认模型',
       'dialog.effort': '推理等级',
       'dialog.effortDefault': '默认',
       'dialog.loading': '正在读取可用模型…',
@@ -43,11 +43,11 @@ window.__ModuleLoader__.load({
     }
 
     const en = {
-      'menu.open': 'Default model',
-      'dialog.title': 'Set default model',
-      'dialog.hint': 'New sessions in “{name}” will start with the model you pick here.',
+      'menu.open': 'Workspace settings…',
+      'dialog.title': 'Workspace settings',
+      'dialog.hint': 'New sessions in “{name}” start from the default model you pick here.',
       'dialog.follow': 'Follow the global default ({model})',
-      'dialog.model': 'Model',
+      'dialog.model': 'Default model',
       'dialog.effort': 'Reasoning effort',
       'dialog.effortDefault': 'Default',
       'dialog.loading': 'Reading available models…',
@@ -66,20 +66,20 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-      .wdm-body { display: flex; flex-direction: column; gap: 12px; }
-      .wdm-field { display: flex; flex-direction: column; gap: 6px; }
-      .wdm-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, currentColor); }
-      .wdm-select { box-sizing: border-box; width: 100%; height: 44px; padding: 7px 14px;
+      .dws-body { display: flex; flex-direction: column; gap: 12px; }
+      .dws-field { display: flex; flex-direction: column; gap: 6px; }
+      .dws-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, currentColor); }
+      .dws-select { box-sizing: border-box; width: 100%; height: 44px; padding: 7px 14px;
         border: 0.5px solid var(--dsw-alias-border-l4, color-mix(in srgb, currentColor 22%, transparent));
         border-radius: var(--dsw-radius-lg, 12px); outline: none; background: transparent;
         color: var(--dsw-alias-label-primary, currentColor);
         font-family: inherit; font-size: 14px; font-weight: 400; line-height: 22px; }
-      .wdm-select:disabled { color: var(--dsw-alias-label-dimmed, currentColor); }
-      .wdm-select:focus-visible { border-color: var(--dsw-alias-border-l3, currentColor); }
-      .wdm-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, currentColor); }
-      .wdm-warning { color: var(--dsw-alias-state-warn-primary, currentColor); }
-      .wdm-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, currentColor); }
-      .wdm-loading { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary, currentColor); }
+      .dws-select:disabled { color: var(--dsw-alias-label-dimmed, currentColor); }
+      .dws-select:focus-visible { border-color: var(--dsw-alias-border-l3, currentColor); }
+      .dws-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, currentColor); }
+      .dws-warning { color: var(--dsw-alias-state-warn-primary, currentColor); }
+      .dws-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, currentColor); }
+      .dws-loading { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary, currentColor); }
     `
 
     /** Minimal observable that satisfies the slot machinery's HostObservable shape. */
@@ -133,13 +133,13 @@ window.__ModuleLoader__.load({
       if (!catalogResult.ok) throw new Error(catalogResult.error.message)
       const view = settingsResult.value.namespaces.find(candidate => candidate.ns === SETTINGS_NS)
       if (view === undefined) throw new Error('missing namespace')
-      const defaults = Array.isArray(view.value?.workspaceDefaults)
-        ? view.value.workspaceDefaults
+      const workspaces = Array.isArray(view.value?.workspaces)
+        ? view.value.workspaces
         : []
       return {
         revision: view.revision,
-        defaults,
-        entry: defaults.find(candidate => candidate.workspaceId === workspaceId) ?? null,
+        workspaces,
+        entry: workspaces.find(candidate => candidate.workspaceId === workspaceId) ?? null,
         catalog: catalogResult.value,
       }
     }
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
       try {
         const result = await ctx.remote.settings.mutate(
           SETTINGS_NS,
-          [{ op: 'set', path: ['workspaceDefaults'], value: next }],
+          [{ op: 'set', path: ['workspaces'], value: next }],
           revision,
         )
         if (result.ok) return { ok: true }
@@ -163,7 +163,7 @@ window.__ModuleLoader__.load({
     }
 
     function Field(label, control) {
-      return h('div', { className: 'wdm-field' }, h('span', { className: 'wdm-label' }, label), control)
+      return h('div', { className: 'dws-field' }, h('span', { className: 'dws-label' }, label), control)
     }
 
     function DialogForm({ request, load, save, close, t }) {
@@ -180,8 +180,10 @@ window.__ModuleLoader__.load({
         load(request.workspaceId).then((data) => {
           if (cancelled) return
           setState({ phase: 'ready', ...data })
-          setSelection(data.entry === null ? '' : keyOf(data.entry.provider, data.entry.model))
-          setEffort(data.entry?.reasoningEffort ?? '')
+          setSelection(data.entry?.defaultModel == null
+            ? ''
+            : keyOf(data.entry.defaultModel.provider, data.entry.defaultModel.model))
+          setEffort(data.entry?.defaultModel?.reasoningEffort ?? '')
         }, (error) => {
           if (!cancelled) setState({ phase: 'failed', message: messageOf(error) })
         })
@@ -200,8 +202,13 @@ window.__ModuleLoader__.load({
             const [provider, model] = splitKey(selection)
             return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) }
           })()
-        const next = state.defaults.filter(entry => entry.workspaceId !== request.workspaceId)
-        if (chosen !== null) next.push({ workspaceId: request.workspaceId, ...chosen })
+        const next = state.workspaces.flatMap((record) => {
+          if (record.workspaceId !== request.workspaceId) return [record]
+          if (chosen !== null) return [{ ...record, defaultModel: chosen }]
+          // Dropping the model keeps any other setting this record may carry.
+          const { defaultModel: _dropped, ...rest } = record
+          return Object.keys(rest).length > 1 ? [rest] : []
+        })
         save(request.workspaceId, next, state.revision).then((result) => {
           setSaving(false)
           if (result.ok) { close(); return }
@@ -222,10 +229,10 @@ window.__ModuleLoader__.load({
 
       let body
       if (state.phase === 'loading') {
-        body = h('p', { className: 'wdm-loading' }, t('dialog.loading'))
+        body = h('p', { className: 'dws-loading' }, t('dialog.loading'))
       } else if (state.phase === 'failed') {
         body = h(React.Fragment, null,
-          h('p', { className: 'wdm-error', role: 'alert' }, t('dialog.loadFailed', { message: state.message })),
+          h('p', { className: 'dws-error', role: 'alert' }, t('dialog.loadFailed', { message: state.message })),
           h(Button, { variant: 'outline', onClick: () => setAttempt(value => value + 1) }, t('dialog.retry')),
         )
       } else {
@@ -233,11 +240,12 @@ window.__ModuleLoader__.load({
         const empty = (catalog.groups ?? []).every(group => (group.models ?? []).length === 0)
         const chosen = selection === '' ? undefined : findModel(catalog, ...splitKey(selection))
         const efforts = chosen?.model.reasoning?.efforts ?? []
-        const stale = state.entry !== null && findModel(catalog, state.entry.provider, state.entry.model) === undefined
+        const stale = state.entry?.defaultModel != null
+          && findModel(catalog, state.entry.defaultModel.provider, state.entry.defaultModel.model) === undefined
         const globalDefault = describeSelection(catalog, catalog.default.provider, catalog.default.model)
 
         const modelSelect = h('select', {
-          className: 'wdm-select',
+          className: 'dws-select',
           'aria-label': t('dialog.model'),
           'data-modal-autofocus': true,
           value: selection,
@@ -256,7 +264,7 @@ window.__ModuleLoader__.load({
             model.name + (model.badge === undefined ? '' : ` · ${model.badge}`))))))
 
         const effortSelect = efforts.length === 0 ? null : h('select', {
-          className: 'wdm-select',
+          className: 'dws-select',
           'aria-label': t('dialog.effort'),
           value: effort,
           disabled: saving,
@@ -266,11 +274,11 @@ window.__ModuleLoader__.load({
         efforts.map(item => h('option', { key: item.id, value: item.id }, item.name)))
 
         body = h(React.Fragment, null,
-          empty ? h('p', { className: 'wdm-note' }, t('dialog.empty')) : null,
+          empty ? h('p', { className: 'dws-note' }, t('dialog.empty')) : null,
           empty ? null : Field(t('dialog.model'), modelSelect),
           effortSelect === null ? null : Field(t('dialog.effort'), effortSelect),
-          stale ? h('p', { className: 'wdm-note wdm-warning' }, t('dialog.stale')) : null,
-          failure === null ? null : h('p', { className: 'wdm-error', role: 'alert' }, failure))
+          stale ? h('p', { className: 'dws-note dws-warning' }, t('dialog.stale')) : null,
+          failure === null ? null : h('p', { className: 'dws-error', role: 'alert' }, failure))
       }
 
       return h(Modal, {
@@ -280,7 +288,7 @@ window.__ModuleLoader__.load({
         closeLabel: t('dialog.close'),
         onClose: dismiss,
         footer,
-      }, h('div', { className: 'wdm-body' }, body))
+      }, h('div', { className: 'dws-body' }, body))
     }
 
     function Dialog({ useRequest, ...rest }) {
@@ -293,16 +301,16 @@ window.__ModuleLoader__.load({
       const request = createStore(null)
       let sequence = 0
 
-      ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'workspace-model: dictionaries')
+      ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'workspace-settings: dictionaries')
       const t = ctx.locale.bind(LOCALE_NS)
 
       ctx.effect(() => {
         const style = document.createElement('style')
-        style.dataset.plugin = 'workspace-model'
+        style.dataset.plugin = 'workspace-settings'
         style.textContent = css
         document.head.appendChild(style)
         return () => { style.remove() }
-      }, 'workspace-model: styles')
+      }, 'workspace-settings: styles')
 
       const open = (workspaceId, name) => {
         request.set({ workspaceId, name, token: ++sequence })
@@ -324,24 +332,24 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(() => ctx.contextMenus.register({
-        id: 'workspace-model.open',
+        id: 'workspace-settings.open',
         target: 'workspace',
         order: 120,
         resolve: ({ workspaceId, displayTitle }) => [{
           id: 'open',
           label: t('menu.open'),
-          icon: { key: 'workspace-model.open' },
+          icon: { key: 'workspace-settings.open' },
           run: () => open(workspaceId, displayTitle),
         }],
-      }), 'workspace-model: workspace menu')
+      }), 'workspace-settings: workspace menu')
 
       ctx.slots.inject('contextMenu.icon', function* () {
-        yield ctx.slots.register({ name: 'contextMenu.icon', key: 'workspace-model.open' }, IconDataOutlineRegular)
+        yield ctx.slots.register({ name: 'contextMenu.icon', key: 'workspace-settings.open' }, IconDataOutlineRegular)
       })
 
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({
         name: 'shell.overlay',
-        id: 'workspace-model.dialog',
+        id: 'workspace-settings.dialog',
         label: () => t('dialog.title'),
         locale: LOCALE_NS,
         inject: () => ({
@@ -353,7 +361,7 @@ window.__ModuleLoader__.load({
       }, Dialog))
     }
 
-    const exports = { name: 'workspace-model', inject: ['slots', 'locale', 'contextMenus', 'remote', 'remote.session', 'remote.settings'], apply }
+    const exports = { name: 'workspace-settings', inject: ['slots', 'locale', 'contextMenus', 'remote', 'remote.session', 'remote.settings'], apply }
     return exports
   },
 })

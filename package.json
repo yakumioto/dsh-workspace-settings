@@ -1,7 +1,7 @@
 {
-  "name": "@yakumioto/dsh-workspace-model",
-  "version": "0.1.0",
-  "description": "Per-workspace default model for DeepSeek Harness: new sessions in a workspace start from its own model, unset workspaces keep the deployment default",
+  "name": "@yakumioto/dsh-workspace-settings",
+  "version": "0.2.0",
+  "description": "Per-workspace settings for DeepSeek Harness: each workspace can name the default model its new sessions start from, and unset workspaces keep the deployment default",
   "icon": "./assets/icon.svg",
   "license": "MIT",
   "type": "module",
@@ -12,6 +12,14 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
+  "files": [
+    "lib",
+    "client",
+    "locale",
+    "assets",
+    "cordis.patch.yml",
+    "README.md"
+  ],
   "scripts": {
     "test": "node test/unit.mjs && node test/client.mjs && node test/manifest.mjs",
     "typecheck": "tsc -p jsconfig.json",
@@ -30,15 +38,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yakumioto/dsh-workspace-model.git"
+    "url": "git+https://github.com/yakumioto/dsh-workspace-settings.git"
   },
-  "homepage": "https://github.com/yakumioto/dsh-workspace-model",
+  "homepage": "https://github.com/yakumioto/dsh-workspace-settings",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "deepseek",
     "harness",
     "workspace",
+    "workspace-settings",
     "model",
     "default-model"
   ],

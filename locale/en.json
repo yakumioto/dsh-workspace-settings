@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Workspace Model",
-    "description": "Sets a default model for each workspace. New sessions start from that workspace's model; workspaces without one keep the global default."
+    "title": "Workspace settings",
+    "description": "Saves settings per workspace. Today each workspace can name the default model its new sessions start from; workspaces without one keep the global default model."
   }
 }

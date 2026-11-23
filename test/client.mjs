@@ -23,7 +23,7 @@ const req = createRequire(import.meta.url)
 new Function(readFileSync(file, 'utf8'))()
 
 if (!loaded) throw new Error('bundle did not call __ModuleLoader__.load')
-if (loaded.id !== '@yakumioto/dsh-workspace-model') throw new Error(`unexpected id ${loaded.id}`)
+if (loaded.id !== '@yakumioto/dsh-workspace-settings') throw new Error(`unexpected id ${loaded.id}`)
 
 const mod = loaded.factory((id) => {
   if (id === 'react') return req('react')
@@ -32,7 +32,7 @@ const mod = loaded.factory((id) => {
   throw new Error(`unexpected require ${id}`)
 })
 
-if (mod.name !== 'workspace-model') throw new Error(`bad name ${mod.name}`)
+if (mod.name !== 'workspace-settings') throw new Error(`bad name ${mod.name}`)
 if (typeof mod.apply !== 'function') throw new Error('missing apply')
 
 // Fake client context: record effect/inject/register calls.
@@ -76,14 +76,14 @@ if (effects.length !== 3) throw new Error(`expected 3 effects, got ${effects.len
 if (dicts[0]?.langs.join(',') !== 'zh,en') throw new Error('locale dicts wrong')
 if (!injections.includes('shell.overlay')) throw new Error('slot not injected')
 if (registrations.length !== 2) throw new Error(`expected 2 slot registrations, got ${registrations.length}`)
-if (!registrations.some(def => def.name === 'shell.overlay' && def.id === 'workspace-model.dialog')) throw new Error('overlay slot missing')
-if (!registrations.some(def => def.name === 'contextMenu.icon' && def.key === 'workspace-model.open')) throw new Error('icon slot missing')
+if (!registrations.some(def => def.name === 'shell.overlay' && def.id === 'workspace-settings.dialog')) throw new Error('overlay slot missing')
+if (!registrations.some(def => def.name === 'contextMenu.icon' && def.key === 'workspace-settings.open')) throw new Error('icon slot missing')
 if (menus.length !== 1 || menus[0].target !== 'workspace') throw new Error('menu not registered')
 if (typeof menus[0].resolve !== 'function') throw new Error('menu resolve missing')
 const actions = menus[0].resolve({ workspaceId: 'w1', path: '/p', displayTitle: 'P' }, undefined)
 if (actions.length !== 1 || typeof actions[0].run !== 'function') throw new Error('menu action wrong')
-if (actions[0].icon?.key !== 'workspace-model.open') throw new Error('menu icon missing')
-if (actions[0].label !== 'workspace-model:menu.open') throw new Error(`menu label ${actions[0].label}`)
+if (actions[0].icon?.key !== 'workspace-settings.open') throw new Error('menu icon missing')
+if (actions[0].label !== 'workspace-settings:menu.open') throw new Error(`menu label ${actions[0].label}`)
 
 // Render the dialog component shallowly with stubbed primitives by hooking React.createElement.
 console.log('SMOKE PASS', { effects, injections, menuId: menus[0].id })

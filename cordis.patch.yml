@@ -1,9 +1,10 @@
-# Host row for the per-workspace default model plugin. Its Config schema is the
-# namespace the Models settings UI reads and writes (`workspace-model`).
-# New sessions look up their workspace's entry here; a workspace with no entry
-# keeps whatever global default the deployment has.
+# Host row for the per-workspace settings plugin. Its Config schema is the
+# namespace the workspace settings UI reads and writes (`workspace-settings`).
+# A record stores the settings of one workspace; today that is the default model
+# its new sessions start from. A workspace with no record keeps whatever global
+# default the deployment has.
 - insert:
-    - id: workspace-model
-      name: '@yakumioto/dsh-workspace-model'
+    - id: workspace-settings
+      name: '@yakumioto/dsh-workspace-settings'
       config:
-        workspaceDefaults: []
+        workspaces: []

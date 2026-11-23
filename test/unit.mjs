@@ -1,6 +1,7 @@
 import {
-  applyWorkspaceDefault,
-  applyWorkspaceDefaultSync,
+  apply,
+  applyWorkspaceDefaultModel,
+  applyWorkspaceDefaultModelSync,
 } from '../lib/index.js'
 
 function makeAgent({ cwd = '/work/a', origin, recorded, header, onSelect }) {
@@ -12,7 +13,7 @@ function makeAgent({ cwd = '/work/a', origin, recorded, header, onSelect }) {
 }
 
 function makeConfig(entries) {
-  return { workspaceDefaults: { get: () => entries } }
+  return { workspaces: { get: () => entries } }
 }
 
 function makeCtx({ workspace, workspaces, throwOnResolve = false, recorded }) {
@@ -44,78 +45,83 @@ async function check(name, fn, expected) {
   cases.push({ name, pass, got, expected, error: error?.message })
 }
 
-const entry = { workspaceId: 'w1', provider: 'cpa', model: 'claude-sonnet-5', reasoningEffort: 'high' }
-const bare = { workspaceId: 'w1', provider: 'cpa', model: 'claude-sonnet-5' }
-const applied = JSON.stringify([{ provider: 'cpa', model: 'claude-sonnet-5', reasoningEffort: 'high' }])
+const entry = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' } }
+const bare = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash' } }
+const noModel = { workspaceId: 'w1' }
+const applied = JSON.stringify([{ provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }])
 
 // --- async path (agent/created) ---
 await check('async: subagent skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ origin: 'subagent', onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ origin: 'subagent', onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: missing cwd skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ cwd: '', onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ cwd: '', onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: resume with a request header skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ header: { config: { provider: 'x', model: 'y' } }, onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ header: { config: { provider: 'x', model: 'y' } }, onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: blank resume applies',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ header: undefined, onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ header: undefined, onSelect: s => calls.push(s) })),
   applied)
 
 await check('async: resolve error skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' }, throwOnResolve: true }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' }, throwOnResolve: true }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: unknown workspace skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: undefined }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: undefined }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: workspace without entry skipped',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'other' } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'other' } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: entry applies with effort',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   applied)
 
 await check('async: entry applies without effort',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' } }), makeConfig([bare]), makeAgent({ onSelect: s => calls.push(s) })),
-  JSON.stringify([{ provider: 'cpa', model: 'claude-sonnet-5' }]))
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([bare]), makeAgent({ onSelect: s => calls.push(s) })),
+  JSON.stringify([{ provider: 'deepseek', model: 'deepseek-flash' }]))
+
+await check('async: record without a default model skipped',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([noModel]), makeAgent({ onSelect: s => calls.push(s) })),
+  'none')
 
 await check('async: recorded lastUsed wins',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: { provider: 'x', model: 'y' }, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: { provider: 'x', model: 'y' }, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: pending next wins',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: null, next: { provider: 'x', model: 'y' } } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: null, next: { provider: 'x', model: 'y' } } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('async: empty projection applies',
-  (calls) => applyWorkspaceDefault(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: null, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' }, recorded: { lastUsed: null, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   applied)
 
 // --- sync path (agent/inbox/claimed) ---
 await check('sync: blank live agent applies',
-  (calls) => applyWorkspaceDefaultSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   applied)
 
 await check('sync: unknown path skipped',
-  (calls) => applyWorkspaceDefaultSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/b' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/b' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('sync: session with a request header skipped',
-  (calls) => applyWorkspaceDefaultSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ header: { config: {} }, onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ header: { config: {} }, onSelect: s => calls.push(s) })),
   'none')
 
 await check('sync: recorded selection skipped',
-  (calls) => applyWorkspaceDefaultSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }], recorded: { lastUsed: { provider: 'x', model: 'y' }, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }], recorded: { lastUsed: { provider: 'x', model: 'y' }, next: null } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) })),
   'none')
 
 await check('sync: subagent skipped',
-  (calls) => applyWorkspaceDefaultSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ origin: 'subagent', onSelect: s => calls.push(s) })),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ origin: 'subagent', onSelect: s => calls.push(s) })),
   'none')
 
 const failed = cases.filter(c => !c.pass)
