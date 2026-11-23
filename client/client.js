@@ -204,10 +204,9 @@ window.__ModuleLoader__.load({
           })()
         const next = state.workspaces.flatMap((record) => {
           if (record.workspaceId !== request.workspaceId) return [record]
-          if (chosen !== null) return [{ ...record, defaultModel: chosen }]
-          // Dropping the model keeps any other setting this record may carry.
-          const { defaultModel: _dropped, ...rest } = record
-          return Object.keys(rest).length > 1 ? [rest] : []
+          // A record is keyed on its model: clearing the model drops the whole
+          // record, which is what "follow the global default" means.
+          return chosen === null ? [] : [{ ...record, defaultModel: chosen }]
         })
         save(request.workspaceId, next, state.revision).then((result) => {
           setSaving(false)
