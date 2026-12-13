@@ -202,12 +202,13 @@ window.__ModuleLoader__.load({
             const [provider, model] = splitKey(selection)
             return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) }
           })()
-        const next = state.workspaces.flatMap((record) => {
-          if (record.workspaceId !== request.workspaceId) return [record]
-          // A record is keyed on its model: clearing the model drops the whole
-          // record, which is what "follow the global default" means.
-          return chosen === null ? [] : [{ ...record, defaultModel: chosen }]
-        })
+        const existing = state.workspaces.find(record => record.workspaceId === request.workspaceId)
+        const next = state.workspaces.filter(record => record.workspaceId !== request.workspaceId)
+        // A record is keyed on its model: clearing the model drops the whole
+        // record, which is what "follow the global default" means. A workspace
+        // without a record gains one on the first save, keeping any fields a
+        // future setting may have added.
+        if (chosen !== null) next.push({ ...existing, workspaceId: request.workspaceId, defaultModel: chosen })
         save(request.workspaceId, next, state.revision).then((result) => {
           setSaving(false)
           if (result.ok) { close(); return }
