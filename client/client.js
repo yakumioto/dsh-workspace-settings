@@ -6,6 +6,10 @@
  * workspace records: a record keeps its other fields and gains or drops its
  * `defaultModel` as the person picks or clears a model.
  *
+ * A workspace without a record of its own takes the nearest record of the
+ * workspaces above it, so the dialog says which one that is instead of claiming
+ * the global default applies.
+ *
  * @module @yakumioto/dsh-workspace-settings/client
  */
 window.__ModuleLoader__.load({
@@ -24,6 +28,7 @@ window.__ModuleLoader__.load({
       'dialog.title': '工作区设置',
       'dialog.hint': '「{name}」新建的会话会使用这里选的默认模型。',
       'dialog.follow': '跟随全局默认（{model}）',
+      'dialog.followInherited': '跟随「{name}」的默认（{model}）',
       'dialog.model': '默认模型',
       'dialog.effort': '推理等级',
       'dialog.effortDefault': '默认',
@@ -31,7 +36,8 @@ window.__ModuleLoader__.load({
       'dialog.loadFailed': '没能读取模型列表：{message}',
       'dialog.retry': '重试',
       'dialog.empty': '现在没有可用的模型。请先在「设置 → 模型」里添加模型。',
-      'dialog.stale': '之前选的模型已经不在可用列表里。重新选一个，或改为跟随全局默认。',
+      'dialog.stale': '之前选的模型已经不在可用列表里。重新选一个，或改为跟随上级默认。',
+      'dialog.staleInherited': '「{name}」设的默认模型已经不在可用列表里。可以在这里另选一个。',
       'dialog.cancel': '取消',
       'dialog.save': '保存',
       'dialog.saving': '正在保存…',
@@ -47,6 +53,7 @@ window.__ModuleLoader__.load({
       'dialog.title': 'Workspace settings',
       'dialog.hint': 'New sessions in “{name}” start from the default model you pick here.',
       'dialog.follow': 'Follow the global default ({model})',
+      'dialog.followInherited': 'Follow the default of “{name}” ({model})',
       'dialog.model': 'Default model',
       'dialog.effort': 'Reasoning effort',
       'dialog.effortDefault': 'Default',
@@ -54,7 +61,8 @@ window.__ModuleLoader__.load({
       'dialog.loadFailed': 'Could not read the model list: {message}',
       'dialog.retry': 'Try again',
       'dialog.empty': 'No models are available. Add one in Settings → Models first.',
-      'dialog.stale': 'The previously chosen model is no longer available. Pick another one, or follow the global default.',
+      'dialog.stale': 'The previously chosen model is no longer available. Pick another one, or follow the parent workspace default.',
+      'dialog.staleInherited': 'The default set on “{name}” is no longer available. Pick another one here.',
       'dialog.cancel': 'Cancel',
       'dialog.save': 'Save',
       'dialog.saving': 'Saving…',
@@ -124,6 +132,53 @@ window.__ModuleLoader__.load({
       return `${hit?.group.name ?? provider} · ${hit?.model.name ?? model}`
     }
 
+    /**
+     * One comparable form of a workspace directory, matching the sidebar's tree:
+     * Windows separators fold to `/` without reading a POSIX backslash as one,
+     * trailing separators drop, and matching stays case-sensitive.
+     */
+    function folderPath(path) {
+      if (typeof path !== 'string' || path.length === 0) return ''
+      const windows = /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\')
+      return (windows ? path.replaceAll('\\', '/') : path).replace(/\/+$/, '')
+    }
+
+    /** The Workspace rows the client knows, or none when that service is absent. */
+    function workspaceRows(ctx) {
+      try {
+        const items = ctx.get?.('workspaces')?.list?.getSnapshot?.().items
+        return Array.isArray(items) ? items : []
+      } catch {
+        return []
+      }
+    }
+
+    /**
+     * The record that models one workspace, mirroring the Host: its own record,
+     * else the nearest record of a Workspace above it in the directory tree.
+     * @returns {{ record: object, source?: string } | undefined}
+     */
+    function governingRecord(records, rows, workspaceId) {
+      const own = records.find(candidate => candidate.workspaceId === workspaceId && candidate.defaultModel != null)
+      if (own !== undefined) return { record: own }
+      const self = rows.find(row => row.workspaceId === workspaceId)
+      const child = folderPath(self?.path)
+      if (child === '') return undefined
+      let best
+      let length = -1
+      for (const row of rows) {
+        if (row.workspaceId === workspaceId) continue
+        const root = folderPath(row.path)
+        // The deepest ancestor wins; the workspace itself cannot be its own parent.
+        if (root.length <= length || child === root || !child.startsWith(`${root}/`)) continue
+        const record = records.find(candidate => candidate.workspaceId === row.workspaceId && candidate.defaultModel != null)
+        if (record === undefined) continue
+        best = { record, source: row.title ?? row.path }
+        length = root.length
+      }
+      return best
+    }
+
     async function readState(ctx, workspaceId) {
       const [settingsResult, catalogResult] = await Promise.all([
         ctx.remote.settings.describe(),
@@ -136,10 +191,21 @@ window.__ModuleLoader__.load({
       const workspaces = Array.isArray(view.value?.workspaces)
         ? view.value.workspaces
         : []
+      const entry = workspaces.find(candidate => candidate.workspaceId === workspaceId) ?? null
+      // A workspace with no model of its own is modelled by the nearest ancestor
+      // that records one; the dialog names it so the picker is not misleading.
+      let inherited = null
+      if (entry?.defaultModel == null) {
+        const governing = governingRecord(workspaces, workspaceRows(ctx), workspaceId)
+        if (governing !== undefined && governing.source !== undefined) {
+          inherited = { name: governing.source, defaultModel: governing.record.defaultModel }
+        }
+      }
       return {
         revision: view.revision,
         workspaces,
-        entry: workspaces.find(candidate => candidate.workspaceId === workspaceId) ?? null,
+        entry,
+        inherited,
         catalog: catalogResult.value,
       }
     }
@@ -243,6 +309,15 @@ window.__ModuleLoader__.load({
         const stale = state.entry?.defaultModel != null
           && findModel(catalog, state.entry.defaultModel.provider, state.entry.defaultModel.model) === undefined
         const globalDefault = describeSelection(catalog, catalog.default.provider, catalog.default.model)
+        const inherited = state.inherited ?? null
+        const inheritedModel = inherited === null
+          ? ''
+          : describeSelection(catalog, inherited.defaultModel.provider, inherited.defaultModel.model)
+        const inheritedStale = inherited !== null
+          && findModel(catalog, inherited.defaultModel.provider, inherited.defaultModel.model) === undefined
+        const followLabel = inherited === null
+          ? t('dialog.follow', { model: globalDefault })
+          : t('dialog.followInherited', { name: inherited.name, model: inheritedModel })
 
         const modelSelect = h('select', {
           className: 'dws-select',
@@ -258,7 +333,7 @@ window.__ModuleLoader__.load({
             setEffort(hit?.model.reasoning?.defaultEffort ?? '')
           },
         },
-        h('option', { value: '' }, t('dialog.follow', { model: globalDefault })),
+        h('option', { value: '' }, followLabel),
         (catalog.groups ?? []).map(group => h('optgroup', { key: group.id, label: group.name },
           (group.models ?? []).map(model => h('option', { key: model.id, value: keyOf(group.id, model.id) },
             model.name + (model.badge === undefined ? '' : ` · ${model.badge}`))))))
@@ -278,6 +353,9 @@ window.__ModuleLoader__.load({
           empty ? null : Field(t('dialog.model'), modelSelect),
           effortSelect === null ? null : Field(t('dialog.effort'), effortSelect),
           stale ? h('p', { className: 'dws-note dws-warning' }, t('dialog.stale')) : null,
+          inheritedStale && selection === ''
+            ? h('p', { className: 'dws-note dws-warning' }, t('dialog.staleInherited', { name: inherited.name }))
+            : null,
           failure === null ? null : h('p', { className: 'dws-error', role: 'alert' }, failure))
       }
 

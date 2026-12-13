@@ -477,6 +477,101 @@ await check('live: a refresh that records the same selection writes it once',
   },
   JSON.stringify([1]))
 
+// --- workspace tree (a record is the default for the Workspaces below it) ---
+// The sidebar nests Workspaces by directory, so a record set on a parent is the
+// default for every Workspace under it. Only a record of the Workspace's own
+// overrides it, and the nearest record above wins over a farther one.
+
+const tree = [
+  { id: 'root', path: '/work/a' },
+  { id: 'parent', path: '/work/a/sub' },
+  { id: 'child', path: '/work/a/sub/deep' },
+]
+const rootEntry = { workspaceId: 'root', defaultModel: { provider: 'deepseek', model: 'root-model', reasoningEffort: 'high' } }
+const parentEntry = { workspaceId: 'parent', defaultModel: { provider: 'deepseek', model: 'parent-model' } }
+const childEntry = { workspaceId: 'child', defaultModel: { provider: 'deepseek', model: 'child-model', reasoningEffort: 'low' } }
+const rootApplied = JSON.stringify([{ provider: 'deepseek', model: 'root-model', reasoningEffort: 'high' }])
+const parentApplied = JSON.stringify([{ provider: 'deepseek', model: 'parent-model' }])
+const childApplied = JSON.stringify([{ provider: 'deepseek', model: 'child-model', reasoningEffort: 'low' }])
+
+await check('tree: a workspace without a record takes its parent\'s default',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([parentEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: the async path follows the tree too',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: tree[2], workspaces: tree }), makeConfig([parentEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: the nearest record above wins',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([rootEntry, parentEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: a record of its own overrides the nearest parent',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([rootEntry, parentEntry, childEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  childApplied)
+
+await check('tree: a parent keeps its own record over its parent\'s',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([rootEntry, parentEntry]), makeAgent({ cwd: '/work/a/sub', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: a record below the session does not reach it',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([childEntry]), makeAgent({ cwd: '/work/a/sub', onSelect: s => calls.push(s) }), fresh()),
+  'none')
+
+await check('tree: a sibling directory is not an ancestor',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'root', path: '/work/a' }, { id: 'sibling', path: '/work/ab' }] }), makeConfig([rootEntry]), makeAgent({ cwd: '/work/ab', onSelect: s => calls.push(s) }), fresh()),
+  'none')
+
+await check('tree: a trailing separator does not hide the parent',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'parent', path: '/work/a/sub/' }, { id: 'child', path: '/work/a/sub/deep' }] }), makeConfig([parentEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: windows separators are folded like the sidebar does',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'root', path: 'C:\\work\\a' }, { id: 'child', path: 'C:\\work\\a\\sub' }] }), makeConfig([rootEntry]), makeAgent({ cwd: 'C:\\work\\a\\sub', onSelect: s => calls.push(s) }), fresh()),
+  rootApplied)
+
+await check('tree: a record without a model does not block the ancestor',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([parentEntry, { workspaceId: 'child' }]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  parentApplied)
+
+await check('tree: a directory outside every workspace stays untouched',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([rootEntry]), makeAgent({ cwd: '/elsewhere/deep', onSelect: s => calls.push(s) }), fresh()),
+  'none')
+
+await check('live: a child session follows the parent record',
+  async (calls) => {
+    const agent = makeLiveAgent('s1', { cwd: '/work/a/sub/deep' })
+    const host = makeLiveHost([agent], tree)
+    apply(host.ctx, makeConfig([parentEntry]))
+    calls.push(agent.state.pending)
+  },
+  parentApplied)
+
+await check('live: deleting the parent record returns the child to the deployment default',
+  async (calls) => {
+    const agent = makeLiveAgent('s1', { cwd: '/work/a/sub/deep' })
+    const host = makeLiveHost([agent], tree)
+    const config = makeConfig([parentEntry])
+    apply(host.ctx, config)
+    config.workspaces.get = () => []
+    await host.fire('loader/volatile-update', [['workspaces']])
+    calls.push(agent.state.pending)
+  },
+  deploymentApplied)
+
+await check('live: a parent default recorded before this process still reaches the child',
+  async (calls) => {
+    const agent = makeLiveAgent('s1', { cwd: '/work/a/sub/deep' })
+    agent.state.pending = { provider: 'deepseek', model: 'parent-model' }
+    const host = makeLiveHost([agent], tree)
+    const config = makeConfig([parentEntry])
+    apply(host.ctx, config)
+    config.workspaces.get = () => [{ workspaceId: 'parent', defaultModel: { provider: 'deepseek', model: 'parent-model-2' } }]
+    await host.fire('loader/volatile-update', [['workspaces']])
+    calls.push(agent.state.pending)
+  },
+  JSON.stringify([{ provider: 'deepseek', model: 'parent-model-2' }]))
+
 const failed = cases.filter(c => !c.pass)
 for (const c of cases) console.log(`${c.pass ? 'ok  ' : 'FAIL'} ${c.name}${c.pass ? '' : `  got=${c.got} expected=${c.expected}${c.error ? ` error=${c.error}` : ''}`}`)
 console.log(failed.length === 0 ? `ALL PASS (${cases.length})` : `${failed.length} FAILED`)

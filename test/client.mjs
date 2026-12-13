@@ -260,3 +260,114 @@ function findElement(node, predicate) {
   })
   console.log('SAVE PASS')
 }
+
+// --- dialog inheritance ------------------------------------------------------
+// A workspace nested under another one has no record of its own, so its default
+// comes from the workspace above it. The picker has to name that workspace
+// instead of claiming the global default applies.
+
+const inheritanceRows = [
+  { workspaceId: 'parent', path: '/work/a', title: 'A' },
+  { workspaceId: 'child', path: '/work/a/sub', title: 'A / Sub' },
+  { workspaceId: 'grandchild', path: '/work/a/sub/deep', title: 'A / Sub / Deep' },
+]
+const inheritanceCatalog = {
+  default: { provider: 'p', model: 'global' },
+  groups: [{ id: 'p', name: 'P', models: [
+    { id: 'm', name: 'M' },
+    { id: 'own', name: 'Own' },
+    { id: 'global', name: 'G' },
+  ] }],
+}
+
+async function renderDialog({ records, request, rows = inheritanceRows, catalog = inheritanceCatalog }) {
+  const fake = makeFakeReact()
+  const Button = () => null
+  const Modal = () => null
+  const IconDataOutlineRegular = () => null
+  const instance = loaded.factory((id) => {
+    if (id === 'react') return fake.React
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Button, Modal, IconDataOutlineRegular }
+    throw new Error(`unexpected require ${id}`)
+  })
+
+  let overlay
+  const ctx = {
+    effect(fn) { fn(); return () => {} },
+    locale: {
+      register() {},
+      bind() {
+        return (key, params) => params === undefined
+          ? key
+          : `${key}|${params.name ?? ''}|${params.model ?? ''}`
+      },
+    },
+    slots: {
+      inject(name, callback) {
+        const out = callback()
+        if (out !== null && typeof out === 'object' && typeof out.next === 'function') {
+          let step = out.next()
+          while (step.done !== true) step = out.next()
+        }
+        return () => {}
+      },
+      register(def, component) {
+        if (def.name === 'shell.overlay') overlay = { def, component }
+        return () => {}
+      },
+    },
+    contextMenus: { register() { return () => {} }, notify() {} },
+    get: (name) => name === 'workspaces' ? { list: { getSnapshot: () => ({ items: rows }) } } : undefined,
+    remote: {
+      settings: {
+        describe: async () => ({
+          ok: true,
+          value: { namespaces: [{ ns: 'workspace-settings', revision: 9, value: { workspaces: records } }] },
+        }),
+      },
+      session: { modelCatalog: async () => ({ ok: true, value: catalog }) },
+    },
+  }
+  instance.apply(ctx)
+
+  const injected = overlay.def.inject()
+  const element = overlay.component({ ...injected, useRequest: () => request, t: ctx.locale.bind('workspace-settings') })
+  const tree = await fake.render(element.type, element.props)
+  const select = findElement(tree, (node) => node.type === 'select' && node.props['aria-label'] === 'dialog.model')
+  assert.ok(select, 'model select rendered')
+  return { tree, follow: select.props.children[0] }
+}
+
+{
+  const parentRecord = { workspaceId: 'parent', defaultModel: { provider: 'p', model: 'm' } }
+  const child = await renderDialog({
+    records: [parentRecord],
+    request: { workspaceId: 'child', name: 'A / Sub', token: 1 },
+  })
+  assert.equal(
+    child.follow.props.children[0],
+    'dialog.followInherited|A|P · M',
+    'the picker names the workspace the default comes from',
+  )
+
+  const grandchild = await renderDialog({
+    records: [parentRecord],
+    request: { workspaceId: 'grandchild', name: 'A / Sub / Deep', token: 2 },
+  })
+  assert.equal(grandchild.follow.props.children[0], 'dialog.followInherited|A|P · M')
+
+  const own = await renderDialog({
+    records: [parentRecord, { workspaceId: 'child', defaultModel: { provider: 'p', model: 'own' } }],
+    request: { workspaceId: 'child', name: 'A / Sub', token: 3 },
+  })
+  assert.equal(own.follow.props.children[0], 'dialog.follow||P · G', 'a record of its own keeps the global wording')
+
+  const stale = await renderDialog({
+    records: [{ workspaceId: 'parent', defaultModel: { provider: 'p', model: 'gone' } }],
+    request: { workspaceId: 'child', name: 'A / Sub', token: 4 },
+  })
+  const warning = findElement(stale.tree, (node) => node.type === 'p' && String(node.props.className).includes('dws-warning'))
+  assert.ok(warning, 'a stale inherited default is called out')
+  assert.equal(warning.props.children[0], 'dialog.staleInherited|A|')
+  console.log('INHERIT PASS')
+}
