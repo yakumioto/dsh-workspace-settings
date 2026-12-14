@@ -68,7 +68,7 @@ const ctx = {
   },
   remote: {
     settings: { describe: async () => ({ ok: true, value: { namespaces: [] } }) },
-    session: { modelCatalog: async () => ({ ok: true, value: { default: { provider: 'p', model: 'm' }, groups: [] } }) },
+    models: { catalog: async () => ({ ok: true, value: { default: { provider: 'p', model: 'm' }, groups: [] } }) },
   },
 }
 
@@ -202,7 +202,7 @@ const catalog = {
  * Mount the dialog the way the overlay slot does and settle it.
  * @returns {{ tree: object, follow: object, saved: object[], rerender: () => Promise<object> }}
  */
-async function renderDialog({ records, request, saves = [], catalogOverride = catalog, rowsOverride = rows, result = { ok: true } }) {
+async function renderDialog({ records, request, saves = [], catalogOverride = catalog, rowsOverride = rows, result = { ok: true }, catalogOn = 'models', expectReady = true }) {
   const fake = makeFakeReact()
   const instance = loaded.factory((id) => {
     if (id === 'react') return fake.React
@@ -244,7 +244,9 @@ async function renderDialog({ records, request, saves = [], catalogOverride = ca
           value: { namespaces: [{ ns: 'workspace-settings', revision: 9, value: { workspaces: records } }] },
         }),
       },
-      session: { modelCatalog: async () => ({ ok: true, value: catalogOverride }) },
+      // The current Host serves the catalog from `models`; the older one from `session`.
+      ...(catalogOn === 'models' ? { models: { catalog: async () => ({ ok: true, value: catalogOverride }) } } : {}),
+      ...(catalogOn === 'session' ? { session: { modelCatalog: async () => ({ ok: true, value: catalogOverride }) } } : {}),
     },
   }
   instance.apply(ctx)
@@ -269,8 +271,10 @@ async function renderDialog({ records, request, saves = [], catalogOverride = ca
   }
   const tree = await dialog.rerender()
   const select = findElement(tree, (node) => node.type === 'select' && node.props['aria-label'] === 'dialog.model')
-  assert.ok(select, 'model select rendered')
-  dialog.follow = select.props.children[0]
+  if (expectReady) {
+    assert.ok(select, 'model select rendered')
+    dialog.follow = select.props.children[0]
+  }
   return dialog
 }
 
@@ -403,4 +407,38 @@ async function clickSave(dialog) {
   const button = findElement(dialog.tree, (node) => node.type === Button && node.props.children[0] === 'dialog.save')
   assert.equal(button.props.disabled, true, 'a relative path cannot be saved')
   console.log('INVALID PASS')
+}
+
+{
+  // A Host before DSH 0.2.3 serves the catalog from `session` instead.
+  const saves = []
+  const dialog = await renderDialog({
+    records: [],
+    request: { workspaceId: 'w1', path: '/work/a', name: 'A', token: 1 },
+    saves,
+    catalogOn: 'session',
+  })
+  await pickModel(dialog, `p${'\u0000'}m`)
+  await clickSave(dialog)
+  assert.deepEqual(saves, [{
+    next: [{ path: '/work/a', defaultModel: { provider: 'p', model: 'm' } }],
+    revision: 9,
+  }], 'the older catalog call still fills the list')
+  console.log('OLD-API PASS')
+}
+
+{
+  // Neither namespace serves a catalog: say so instead of an empty dropdown.
+  const dialog = await renderDialog({
+    records: [],
+    request: { workspaceId: 'w1', path: '/work/a', name: 'A', token: 1 },
+    catalogOn: 'none',
+    expectReady: false,
+  })
+  const alert = findElement(dialog.tree, (node) => node.type === 'p' && node.props.role === 'alert')
+  assert.ok(alert, 'the failure is shown')
+  const text = [].concat(alert.props.children ?? []).join('')
+  assert.match(text, /^dialog\.loadFailed\|/, 'it names the model list')
+  assert.equal(findElement(dialog.tree, (node) => node.type === 'select'), undefined, 'no empty dropdown')
+  console.log('NO-CATALOG PASS')
 }

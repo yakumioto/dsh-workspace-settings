@@ -67,6 +67,6 @@ npm run check   # 语法检查 + 四组测试 + 类型检查
 ```
 
 - `test/unit.mjs`：目录记录查找与继承（含非工作区目录、旧 `workspaceId` 记录）、「该不该套用默认模型」以及设置变更后刷新存活会话的 60 个分支。
-- `test/client.mjs`：客户端 bundle 的装载、槽注册、菜单动作，以及弹窗的保存、继承提示、改目录与旧记录迁移。
+- `test/client.mjs`：客户端 bundle 的装载、槽注册、菜单动作，弹窗的保存、继承提示、改目录与旧记录迁移，以及模型目录接口（`models.catalog`，旧 Host 的 `session.modelCatalog` 回退，两者都没有时报错）。
 - `test/manifest.mjs`：`package.json`、locale、图标、patch 与 bundle id 之间的一致性。
 - `jsconfig.json` + JSDoc：`tsc --noEmit` 做类型检查，不产出文件。
