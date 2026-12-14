@@ -16,14 +16,17 @@ function makeConfig(entries) {
   return { workspaces: { get: () => entries } }
 }
 
-function makeCtx({ workspace, workspaces, throwOnResolve = false, recorded }) {
+function makeCtx({ workspace, workspaces, throwOnResolve = false, throwOnList = false, recorded }) {
   return {
     workspaceRegistry: {
       resolveByPath: async () => {
         if (throwOnResolve) throw new Error('ENOENT')
         return workspace
       },
-      list: () => workspaces ?? (workspace === undefined ? [] : [workspace]),
+      list: () => {
+        if (throwOnList) throw new Error('registry down')
+        return workspaces ?? (workspace === undefined ? [] : [workspace])
+      },
     },
     sessionProjections: {
       snapshot: () => ({ values: recorded === undefined ? {} : { modelSelection: recorded } }),
@@ -50,9 +53,11 @@ async function check(name, fn, expected) {
   cases.push({ name, pass, got, expected, error: error?.message })
 }
 
-const entry = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' } }
-const bare = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash' } }
-const noModel = { workspaceId: 'w1' }
+const entry = { path: '/work/a', defaultModel: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' } }
+const bare = { path: '/work/a', defaultModel: { provider: 'deepseek', model: 'deepseek-flash' } }
+const noModel = { path: '/work/a' }
+/** A record saved before records named a directory; the registry still resolves it. */
+const legacy = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' } }
 const applied = JSON.stringify([{ provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }])
 
 // --- async path (agent/created) ---
@@ -72,16 +77,16 @@ await check('async: blank resume applies',
   (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' } }), makeConfig([entry]), makeAgent({ header: undefined, onSelect: s => calls.push(s) }), fresh()),
   applied)
 
-await check('async: resolve error skipped',
+await check('async: a registry failure does not block a directory record',
   (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'w1' }, throwOnResolve: true }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+  applied)
+
+await check('async: legacy record without a Workspace skipped',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: undefined, workspaces: [] }), makeConfig([legacy]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
   'none')
 
-await check('async: unknown workspace skipped',
-  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: undefined }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
-  'none')
-
-await check('async: workspace without entry skipped',
-  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'other' } }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+await check('async: another directory untouched',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspace: { id: 'other' } }), makeConfig([entry]), makeAgent({ cwd: '/work/b', onSelect: s => calls.push(s) }), fresh()),
   'none')
 
 await check('async: entry applies with effort',
@@ -113,8 +118,8 @@ await check('sync: blank live agent applies',
   (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
   applied)
 
-await check('sync: unknown path skipped',
-  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/b' }] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+await check('sync: a blank session outside every record stays untouched',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'w1', path: '/work/b' }] }), makeConfig([entry]), makeAgent({ cwd: '/work/b/deep', onSelect: s => calls.push(s) }), fresh()),
   'none')
 
 await check('sync: session with a request header skipped',
@@ -175,7 +180,7 @@ function makeLiveHost(agents, workspaces = [{ id: 'w1', path: '/work/a' }], depl
   return { ctx, listeners, fire: async (event, payload) => { await listeners.get(event)?.(payload) } }
 }
 
-const newEntry = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' } }
+const newEntry = { path: '/work/a', defaultModel: { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' } }
 const newApplied = JSON.stringify([{ provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' }])
 const pick = { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'low' }
 /** No selection recorded: the observed value of an Agent left alone. */
@@ -270,7 +275,7 @@ await check('live: a workspace without a record stays untouched',
   },
   nothing)
 
-const third = { workspaceId: 'w1', defaultModel: { provider: 'deepseek', model: 'deepseek-flash' } }
+const third = { path: '/work/a', defaultModel: { provider: 'deepseek', model: 'deepseek-flash' } }
 const thirdApplied = JSON.stringify([{ provider: 'deepseek', model: 'deepseek-flash' }])
 const deploymentApplied = JSON.stringify([{ provider: 'deepseek', model: 'deployment-default', reasoningEffort: 'high' }])
 const oldDefault = { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }
@@ -487,9 +492,9 @@ const tree = [
   { id: 'parent', path: '/work/a/sub' },
   { id: 'child', path: '/work/a/sub/deep' },
 ]
-const rootEntry = { workspaceId: 'root', defaultModel: { provider: 'deepseek', model: 'root-model', reasoningEffort: 'high' } }
-const parentEntry = { workspaceId: 'parent', defaultModel: { provider: 'deepseek', model: 'parent-model' } }
-const childEntry = { workspaceId: 'child', defaultModel: { provider: 'deepseek', model: 'child-model', reasoningEffort: 'low' } }
+const rootEntry = { path: '/work/a', defaultModel: { provider: 'deepseek', model: 'root-model', reasoningEffort: 'high' } }
+const parentEntry = { path: '/work/a/sub', defaultModel: { provider: 'deepseek', model: 'parent-model' } }
+const childEntry = { path: '/work/a/sub/deep', defaultModel: { provider: 'deepseek', model: 'child-model', reasoningEffort: 'low' } }
 const rootApplied = JSON.stringify([{ provider: 'deepseek', model: 'root-model', reasoningEffort: 'high' }])
 const parentApplied = JSON.stringify([{ provider: 'deepseek', model: 'parent-model' }])
 const childApplied = JSON.stringify([{ provider: 'deepseek', model: 'child-model', reasoningEffort: 'low' }])
@@ -527,11 +532,11 @@ await check('tree: a trailing separator does not hide the parent',
   parentApplied)
 
 await check('tree: windows separators are folded like the sidebar does',
-  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'root', path: 'C:\\work\\a' }, { id: 'child', path: 'C:\\work\\a\\sub' }] }), makeConfig([rootEntry]), makeAgent({ cwd: 'C:\\work\\a\\sub', onSelect: s => calls.push(s) }), fresh()),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [{ id: 'root', path: 'C:\\work\\a' }, { id: 'child', path: 'C:\\work\\a\\sub' }] }), makeConfig([{ ...rootEntry, path: 'C:\\work\\a\\' }]), makeAgent({ cwd: 'C:\\work\\a\\sub', onSelect: s => calls.push(s) }), fresh()),
   rootApplied)
 
 await check('tree: a record without a model does not block the ancestor',
-  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([parentEntry, { workspaceId: 'child' }]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: tree }), makeConfig([parentEntry, { path: '/work/a/sub/deep' }]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
   parentApplied)
 
 await check('tree: a directory outside every workspace stays untouched',
@@ -566,11 +571,46 @@ await check('live: a parent default recorded before this process still reaches t
     const host = makeLiveHost([agent], tree)
     const config = makeConfig([parentEntry])
     apply(host.ctx, config)
-    config.workspaces.get = () => [{ workspaceId: 'parent', defaultModel: { provider: 'deepseek', model: 'parent-model-2' } }]
+    config.workspaces.get = () => [{ path: '/work/a/sub', defaultModel: { provider: 'deepseek', model: 'parent-model-2' } }]
     await host.fire('loader/volatile-update', [['workspaces']])
     calls.push(agent.state.pending)
   },
   JSON.stringify([{ provider: 'deepseek', model: 'parent-model-2' }]))
+
+// --- any working directory (a record names a directory, not a Workspace) ---
+// A Session may run in a directory that is not a Workspace at all
+// (session.create({ cwd })), and in a subdirectory of one. A record set on a
+// directory is the default for that directory and everything below it.
+
+const plainApplied = parentApplied
+
+await check('directory: a plain directory gets its record (async)',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspaces: [] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+  applied)
+
+await check('directory: a plain directory gets its record (sync)',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [] }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+  applied)
+
+await check('directory: a subdirectory inherits the record above it',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [] }), makeConfig([parentEntry]), makeAgent({ cwd: '/work/a/sub/deep/tool', onSelect: s => calls.push(s) }), fresh()),
+  plainApplied)
+
+await check('directory: the nearest record above wins without a Workspace',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [] }), makeConfig([rootEntry, parentEntry]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  plainApplied)
+
+await check('directory: a legacy record is resolved through the registry',
+  (calls) => applyWorkspaceDefaultModel(makeCtx({ workspaces: [{ id: 'w1', path: '/work/a' }] }), makeConfig([legacy]), makeAgent({ cwd: '/work/a/sub/deep', onSelect: s => calls.push(s) }), fresh()),
+  applied)
+
+await check('directory: a registry failure does not block a path record',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ throwOnList: true }), makeConfig([entry]), makeAgent({ onSelect: s => calls.push(s) }), fresh()),
+  applied)
+
+await check('directory: a sibling directory is not covered',
+  (calls) => applyWorkspaceDefaultModelSync(makeCtx({ workspaces: [] }), makeConfig([entry]), makeAgent({ cwd: '/work/ab', onSelect: s => calls.push(s) }), fresh()),
+  'none')
 
 const failed = cases.filter(c => !c.pass)
 for (const c of cases) console.log(`${c.pass ? 'ok  ' : 'FAIL'} ${c.name}${c.pass ? '' : `  got=${c.got} expected=${c.expected}${c.error ? ` error=${c.error}` : ''}`}`)
