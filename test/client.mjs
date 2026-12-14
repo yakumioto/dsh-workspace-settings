@@ -35,6 +35,12 @@ const mod = loaded.factory((id) => {
 
 if (mod.name !== 'workspace-settings') throw new Error(`bad name ${mod.name}`)
 if (typeof mod.apply !== 'function') throw new Error('missing apply')
+// A Client plugin names every service and Remote namespace it reads; the
+// `models` namespace only resolves when it is on this list.
+for (const name of ['remote', 'remote.settings', 'remote.models']) {
+  if (!mod.inject.includes(name)) throw new Error(`inject misses ${name}`)
+}
+if (mod.inject.includes('remote.session')) throw new Error('remote.session is no longer read')
 
 // Fake client context: record effect/inject/register calls.
 const effects = []
@@ -202,7 +208,7 @@ const catalog = {
  * Mount the dialog the way the overlay slot does and settle it.
  * @returns {{ tree: object, follow: object, saved: object[], rerender: () => Promise<object> }}
  */
-async function renderDialog({ records, request, saves = [], catalogOverride = catalog, rowsOverride = rows, result = { ok: true }, catalogOn = 'models', expectReady = true }) {
+async function renderDialog({ records, request, saves = [], catalogOverride = catalog, catalogResult, rowsOverride = rows, result = { ok: true }, expectReady = true }) {
   const fake = makeFakeReact()
   const instance = loaded.factory((id) => {
     if (id === 'react') return fake.React
@@ -244,9 +250,7 @@ async function renderDialog({ records, request, saves = [], catalogOverride = ca
           value: { namespaces: [{ ns: 'workspace-settings', revision: 9, value: { workspaces: records } }] },
         }),
       },
-      // The current Host serves the catalog from `models`; the older one from `session`.
-      ...(catalogOn === 'models' ? { models: { catalog: async () => ({ ok: true, value: catalogOverride }) } } : {}),
-      ...(catalogOn === 'session' ? { session: { modelCatalog: async () => ({ ok: true, value: catalogOverride }) } } : {}),
+      models: { catalog: async () => catalogResult ?? { ok: true, value: catalogOverride } },
     },
   }
   instance.apply(ctx)
@@ -410,35 +414,17 @@ async function clickSave(dialog) {
 }
 
 {
-  // A Host before DSH 0.2.3 serves the catalog from `session` instead.
-  const saves = []
+  // A refused catalog lookup leaves an explained alert, not an empty dropdown.
   const dialog = await renderDialog({
     records: [],
     request: { workspaceId: 'w1', path: '/work/a', name: 'A', token: 1 },
-    saves,
-    catalogOn: 'session',
-  })
-  await pickModel(dialog, `p${'\u0000'}m`)
-  await clickSave(dialog)
-  assert.deepEqual(saves, [{
-    next: [{ path: '/work/a', defaultModel: { provider: 'p', model: 'm' } }],
-    revision: 9,
-  }], 'the older catalog call still fills the list')
-  console.log('OLD-API PASS')
-}
-
-{
-  // Neither namespace serves a catalog: say so instead of an empty dropdown.
-  const dialog = await renderDialog({
-    records: [],
-    request: { workspaceId: 'w1', path: '/work/a', name: 'A', token: 1 },
-    catalogOn: 'none',
+    catalogResult: { ok: false, error: { code: 'models/provider-models-unavailable', message: 'no models' } },
     expectReady: false,
   })
   const alert = findElement(dialog.tree, (node) => node.type === 'p' && node.props.role === 'alert')
   assert.ok(alert, 'the failure is shown')
   const text = [].concat(alert.props.children ?? []).join('')
-  assert.match(text, /^dialog\.loadFailed\|/, 'it names the model list')
+  assert.match(text, /^dialog\.loadFailed\|.*no models/, 'it names the model list and the reason')
   assert.equal(findElement(dialog.tree, (node) => node.type === 'select'), undefined, 'no empty dropdown')
-  console.log('NO-CATALOG PASS')
+  console.log('CATALOG-ERROR PASS')
 }

@@ -225,23 +225,10 @@ window.__ModuleLoader__.load({
       return row?.title ?? target
     }
 
-    /**
-     * The model catalog moved onto the `models` Remote namespace in DSH 0.2.3;
-     * Hosts before that serve it from `session`. Prefer the current one and keep
-     * the old caller working, so an upgrade does not empty the model list.
-     */
-    function readCatalog(ctx) {
-      const models = ctx.remote?.models
-      if (typeof models?.catalog === 'function') return models.catalog()
-      const session = ctx.remote?.session
-      if (typeof session?.modelCatalog === 'function') return session.modelCatalog()
-      throw new Error('this Host exposes no model catalog')
-    }
-
     async function readState(ctx, request) {
       const [settingsResult, catalogResult] = await Promise.all([
         ctx.remote.settings.describe(),
-        readCatalog(ctx),
+        ctx.remote.models.catalog(),
       ])
       if (!settingsResult.ok) throw new Error(settingsResult.error.message)
       if (!catalogResult.ok) throw new Error(catalogResult.error.message)
@@ -534,7 +521,9 @@ window.__ModuleLoader__.load({
       }, Dialog))
     }
 
-    const exports = { name: 'workspace-settings', inject: ['slots', 'locale', 'contextMenus', 'remote', 'remote.session', 'remote.settings'], apply }
+    // `remote.models` and `remote.settings` are Remote namespaces, and a Client
+    // plugin has to name each namespace it reads in its own inject list.
+    const exports = { name: 'workspace-settings', inject: ['slots', 'locale', 'contextMenus', 'remote', 'remote.settings', 'remote.models'], apply }
     return exports
   },
 })
