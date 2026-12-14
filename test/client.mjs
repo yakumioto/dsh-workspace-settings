@@ -90,8 +90,8 @@ if (actions[0].label !== 'workspace-settings:menu.open') throw new Error(`menu l
 console.log('SMOKE PASS', { effects, injections, menuId: menus[0].id })
 
 // --- dialog save path -------------------------------------------------------
-// The settings server only sees the array this handler writes. A workspace with
-// no record yet must gain one; otherwise saving a model for a new workspace is a
+// The settings server only sees the array this handler writes. A directory with
+// no record yet must gain one; otherwise saving a model for a new directory is a
 // silent no-op.
 
 function makeFakeReact() {
@@ -180,98 +180,16 @@ function findElement(node, predicate) {
   return undefined
 }
 
-{
-  const fake = makeFakeReact()
-  const Button = () => null
-  const Modal = () => null
-  const IconDataOutlineRegular = () => null
-  const mod2 = loaded.factory((id) => {
-    if (id === 'react') return fake.React
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Button, Modal, IconDataOutlineRegular }
-    throw new Error(`unexpected require ${id}`)
-  })
+const Button = () => null
+const Modal = () => null
+const IconDataOutlineRegular = () => null
 
-  let overlay
-  const ctx2 = {
-    effect(fn) { fn(); return () => {} },
-    locale: {
-      register() {},
-      bind() { return (key) => key },
-    },
-    slots: {
-      inject(name, callback) {
-        const out = callback()
-        if (out !== null && typeof out === 'object' && typeof out.next === 'function') {
-          let step = out.next()
-          while (step.done !== true) step = out.next()
-        }
-        return () => {}
-      },
-      register(def, component) {
-        if (def.name === 'shell.overlay') overlay = { def, component }
-        return () => {}
-      },
-    },
-    contextMenus: { register() { return () => {} }, notify() {} },
-    remote: {
-      settings: { describe: async () => ({ ok: true, value: { namespaces: [] } }) },
-      session: { modelCatalog: async () => ({ ok: true, value: { default: { provider: 'p', model: 'm' }, groups: [] } }) },
-    },
-  }
-  mod2.apply(ctx2)
-
-  const request = { workspaceId: 'w1', name: 'P', token: 1 }
-  const catalog = {
-    default: { provider: 'p', model: 'm' },
-    groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }],
-  }
-  // The workspace has no record yet: this is the first time a model is picked.
-  const load = async () => ({ revision: 4, workspaces: [], entry: null, catalog })
-  let saved
-  const save = async (workspaceId, next, revision) => {
-    saved = { workspaceId, next, revision }
-    return { ok: true }
-  }
-  const close = () => {}
-
-  const dialog = overlay.component({
-    useRequest: () => request,
-    load,
-    save,
-    close,
-    t: (key) => key,
-  })
-  let tree = await fake.render(dialog.type, dialog.props)
-
-  const modelSelect = findElement(tree, (element) => element.type === 'select' && element.props['aria-label'] === 'dialog.model')
-  assert.ok(modelSelect, 'model select rendered')
-  modelSelect.props.onChange({ target: { value: 'p\u0000m' } })
-
-  tree = await fake.render(dialog.type, dialog.props)
-  const saveButton = findElement(tree, (element) => element.type === Button && element.props.children[0] === 'dialog.save')
-  assert.ok(saveButton, 'save button rendered')
-  saveButton.props.onClick()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-
-  assert.deepEqual(saved, {
-    workspaceId: 'w1',
-    next: [{ workspaceId: 'w1', defaultModel: { provider: 'p', model: 'm' } }],
-    revision: 4,
-  })
-  console.log('SAVE PASS')
-}
-
-// --- dialog inheritance ------------------------------------------------------
-// A workspace nested under another one has no record of its own, so its default
-// comes from the workspace above it. The picker has to name that workspace
-// instead of claiming the global default applies.
-
-const inheritanceRows = [
+const rows = [
   { workspaceId: 'parent', path: '/work/a', title: 'A' },
   { workspaceId: 'child', path: '/work/a/sub', title: 'A / Sub' },
   { workspaceId: 'grandchild', path: '/work/a/sub/deep', title: 'A / Sub / Deep' },
 ]
-const inheritanceCatalog = {
+const catalog = {
   default: { provider: 'p', model: 'global' },
   groups: [{ id: 'p', name: 'P', models: [
     { id: 'm', name: 'M' },
@@ -280,11 +198,12 @@ const inheritanceCatalog = {
   ] }],
 }
 
-async function renderDialog({ records, request, rows = inheritanceRows, catalog = inheritanceCatalog }) {
+/**
+ * Mount the dialog the way the overlay slot does and settle it.
+ * @returns {{ tree: object, follow: object, saved: object[], rerender: () => Promise<object> }}
+ */
+async function renderDialog({ records, request, saves = [], catalogOverride = catalog, rowsOverride = rows, result = { ok: true } }) {
   const fake = makeFakeReact()
-  const Button = () => null
-  const Modal = () => null
-  const IconDataOutlineRegular = () => null
   const instance = loaded.factory((id) => {
     if (id === 'react') return fake.React
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Button, Modal, IconDataOutlineRegular }
@@ -299,7 +218,7 @@ async function renderDialog({ records, request, rows = inheritanceRows, catalog 
       bind() {
         return (key, params) => params === undefined
           ? key
-          : `${key}|${params.name ?? ''}|${params.model ?? ''}`
+          : `${key}|${params.name ?? ''}|${params.model ?? ''}|${params.message ?? ''}`
       },
     },
     slots: {
@@ -317,7 +236,7 @@ async function renderDialog({ records, request, rows = inheritanceRows, catalog 
       },
     },
     contextMenus: { register() { return () => {} }, notify() {} },
-    get: (name) => name === 'workspaces' ? { list: { getSnapshot: () => ({ items: rows }) } } : undefined,
+    get: (name) => name === 'workspaces' ? { list: { getSnapshot: () => ({ items: rowsOverride }) } } : undefined,
     remote: {
       settings: {
         describe: async () => ({
@@ -325,49 +244,163 @@ async function renderDialog({ records, request, rows = inheritanceRows, catalog 
           value: { namespaces: [{ ns: 'workspace-settings', revision: 9, value: { workspaces: records } }] },
         }),
       },
-      session: { modelCatalog: async () => ({ ok: true, value: catalog }) },
+      session: { modelCatalog: async () => ({ ok: true, value: catalogOverride }) },
     },
   }
   instance.apply(ctx)
 
   const injected = overlay.def.inject()
-  const element = overlay.component({ ...injected, useRequest: () => request, t: ctx.locale.bind('workspace-settings') })
-  const tree = await fake.render(element.type, element.props)
+  const save = async (next, revision) => { saves.push({ next, revision }); return result }
+  const element = overlay.component({
+    ...injected,
+    save,
+    useRequest: () => request,
+    t: ctx.locale.bind('workspace-settings'),
+  })
+  /** The dialog helper, holding the tree of the latest pass. */
+  const dialog = {
+    tree: undefined,
+    follow: undefined,
+    saved: saves,
+    rerender: async () => {
+      dialog.tree = await fake.render(element.type, element.props)
+      return dialog.tree
+    },
+  }
+  const tree = await dialog.rerender()
   const select = findElement(tree, (node) => node.type === 'select' && node.props['aria-label'] === 'dialog.model')
   assert.ok(select, 'model select rendered')
-  return { tree, follow: select.props.children[0] }
+  dialog.follow = select.props.children[0]
+  return dialog
+}
+
+/** Pick a model in the latest pass, then render again so the save sees it. */
+async function pickModel(dialog, key) {
+  const select = findElement(dialog.tree, (node) => node.type === 'select' && node.props['aria-label'] === 'dialog.model')
+  select.props.onChange({ target: { value: key } })
+  return dialog.rerender()
+}
+
+/** Press Save in the latest pass and let the settings call settle. */
+async function clickSave(dialog) {
+  const button = findElement(dialog.tree, (node) => node.type === Button && node.props.children[0] === 'dialog.save')
+  assert.ok(button, 'save button rendered')
+  button.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 {
-  const parentRecord = { workspaceId: 'parent', defaultModel: { provider: 'p', model: 'm' } }
+  const saves = []
+  const dialog = await renderDialog({
+    records: [],
+    request: { workspaceId: 'w1', path: '/work/a', name: 'A', token: 1 },
+    saves,
+  })
+  await pickModel(dialog, `p${'\u0000'}m`)
+  await clickSave(dialog)
+
+  assert.deepEqual(saves, [{
+    next: [{ path: '/work/a', defaultModel: { provider: 'p', model: 'm' } }],
+    revision: 9,
+  }])
+  console.log('SAVE PASS')
+}
+
+// --- dialog inheritance ------------------------------------------------------
+// A directory nested under another one has no record of its own, so its default
+// comes from the directory above it. The picker has to name that Workspace
+// instead of claiming the global default applies.
+
+{
+  const parentRecord = { path: '/work/a', defaultModel: { provider: 'p', model: 'm' } }
   const child = await renderDialog({
     records: [parentRecord],
-    request: { workspaceId: 'child', name: 'A / Sub', token: 1 },
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 1 },
   })
   assert.equal(
     child.follow.props.children[0],
-    'dialog.followInherited|A|P · M',
-    'the picker names the workspace the default comes from',
+    'dialog.followInherited|A|P · M|',
+    'the picker names the directory the default comes from',
   )
 
   const grandchild = await renderDialog({
     records: [parentRecord],
-    request: { workspaceId: 'grandchild', name: 'A / Sub / Deep', token: 2 },
+    request: { workspaceId: 'grandchild', path: '/work/a/sub/deep', name: 'A / Sub / Deep', token: 2 },
   })
-  assert.equal(grandchild.follow.props.children[0], 'dialog.followInherited|A|P · M')
+  assert.equal(grandchild.follow.props.children[0], 'dialog.followInherited|A|P · M|')
 
   const own = await renderDialog({
-    records: [parentRecord, { workspaceId: 'child', defaultModel: { provider: 'p', model: 'own' } }],
-    request: { workspaceId: 'child', name: 'A / Sub', token: 3 },
+    records: [parentRecord, { path: '/work/a/sub', defaultModel: { provider: 'p', model: 'own' } }],
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 3 },
   })
-  assert.equal(own.follow.props.children[0], 'dialog.follow||P · G', 'a record of its own keeps the global wording')
+  assert.equal(own.follow.props.children[0], 'dialog.follow||P · G|', 'a record of its own keeps the global wording')
 
   const stale = await renderDialog({
-    records: [{ workspaceId: 'parent', defaultModel: { provider: 'p', model: 'gone' } }],
-    request: { workspaceId: 'child', name: 'A / Sub', token: 4 },
+    records: [{ path: '/work/a', defaultModel: { provider: 'p', model: 'gone' } }],
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 4 },
   })
   const warning = findElement(stale.tree, (node) => node.type === 'p' && String(node.props.className).includes('dws-warning'))
   assert.ok(warning, 'a stale inherited default is called out')
-  assert.equal(warning.props.children[0], 'dialog.staleInherited|A|')
+  assert.equal(warning.props.children[0], 'dialog.staleInherited|A||')
   console.log('INHERIT PASS')
+}
+
+// --- any working directory ---------------------------------------------------
+// A record names a directory, so the dialog has to be able to aim at one the
+// sidebar never registered, and to turn an older Workspace-keyed record into
+// one that names the directory it resolved to.
+
+{
+  const saves = []
+  const dialog = await renderDialog({
+    records: [],
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 1 },
+    saves,
+  })
+  const input = findElement(dialog.tree, (node) => node.type === 'input' && node.props['aria-label'] === 'dialog.directory')
+  assert.ok(input, 'directory field rendered')
+  assert.equal(input.props.value, '/work/a/sub', 'the field starts on the directory the menu named')
+
+  input.props.onChange({ target: { value: '/work/other/' } })
+  await dialog.rerender()
+  await pickModel(dialog, `p${'\u0000'}m`)
+  await clickSave(dialog)
+
+  assert.deepEqual(saves, [{
+    next: [{ path: '/work/other', defaultModel: { provider: 'p', model: 'm' } }],
+    revision: 9,
+  }], 'a directory the sidebar never registered gets its own record')
+  console.log('DIRECTORY PASS')
+}
+
+{
+  const saves = []
+  const dialog = await renderDialog({
+    records: [{ workspaceId: 'child', defaultModel: { provider: 'p', model: 'own' } }],
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 1 },
+    saves,
+  })
+  // An older record names the Workspace; the dialog shows the model it applies.
+  const select = findElement(dialog.tree, (node) => node.type === 'select' && node.props['aria-label'] === 'dialog.model')
+  assert.equal(select.props.value, `p${'\u0000'}own`, 'an older record still shows its model')
+  await clickSave(dialog)
+
+  assert.deepEqual(saves, [{
+    next: [{ path: '/work/a/sub', defaultModel: { provider: 'p', model: 'own' } }],
+    revision: 9,
+  }], 'saving turns an older record into a directory record')
+  console.log('LEGACY PASS')
+}
+
+{
+  const dialog = await renderDialog({
+    records: [],
+    request: { workspaceId: 'child', path: '/work/a/sub', name: 'A / Sub', token: 1 },
+  })
+  const input = findElement(dialog.tree, (node) => node.type === 'input' && node.props['aria-label'] === 'dialog.directory')
+  input.props.onChange({ target: { value: 'relative/dir' } })
+  await dialog.rerender()
+  const button = findElement(dialog.tree, (node) => node.type === Button && node.props.children[0] === 'dialog.save')
+  assert.equal(button.props.disabled, true, 'a relative path cannot be saved')
+  console.log('INVALID PASS')
 }

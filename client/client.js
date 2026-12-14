@@ -1,13 +1,18 @@
 /**
- * Browser half of the per-workspace settings plugin.
+ * Browser half of the per-directory settings plugin.
  *
  * Adds "工作区设置…" to a workspace's context menu. The dialog reads the live
  * model catalog and the plugin's settings namespace, then writes one array of
- * workspace records: a record keeps its other fields and gains or drops its
- * `defaultModel` as the person picks or clears a model.
+ * directory records: a record names a directory and keeps its other fields,
+ * gaining or dropping its `defaultModel` as the person picks or clears a model.
  *
- * A workspace without a record of its own takes the nearest record of the
- * workspaces above it, so the dialog says which one that is instead of claiming
+ * The directory is editable, because a record belongs to a directory rather
+ * than to a Workspace: a Session may run anywhere (`session.create({ cwd })`, a
+ * worktree, a subdirectory), and this dialog is where such a directory gets a
+ * default of its own.
+ *
+ * A directory without a record of its own takes the nearest record of a
+ * directory above it, so the dialog says which one that is instead of claiming
  * the global default applies.
  *
  * @module @yakumioto/dsh-workspace-settings/client
@@ -25,8 +30,11 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'menu.open': '工作区设置…',
-      'dialog.title': '工作区设置',
-      'dialog.hint': '「{name}」新建的会话会使用这里选的默认模型。',
+      'dialog.title': '目录设置',
+      'dialog.hint': '「{name}」及其子目录新建的会话会使用这里选的默认模型。',
+      'dialog.directory': '目录',
+      'dialog.directoryHint': '这个目录和它下面的所有子目录都会用它。改成别的目录，就能单独给那个目录设一个。',
+      'dialog.directoryInvalid': '请填一个绝对路径。',
       'dialog.follow': '跟随全局默认（{model}）',
       'dialog.followInherited': '跟随「{name}」的默认（{model}）',
       'dialog.model': '默认模型',
@@ -41,7 +49,7 @@ window.__ModuleLoader__.load({
       'dialog.cancel': '取消',
       'dialog.save': '保存',
       'dialog.saving': '正在保存…',
-      'dialog.saved': '已保存。这个工作区新建的会话会使用新的默认模型。',
+      'dialog.saved': '已保存。这个目录新建的会话会使用新的默认模型。',
       'dialog.saveFailed': '没能保存：{message}',
       'dialog.conflict': '设置刚在别处改过。关掉重开就能看到最新内容，再保存一次。',
       'dialog.close': '关闭',
@@ -50,8 +58,11 @@ window.__ModuleLoader__.load({
 
     const en = {
       'menu.open': 'Workspace settings…',
-      'dialog.title': 'Workspace settings',
-      'dialog.hint': 'New sessions in “{name}” start from the default model you pick here.',
+      'dialog.title': 'Directory settings',
+      'dialog.hint': 'New sessions in “{name}” and its subdirectories start from the default model you pick here.',
+      'dialog.directory': 'Directory',
+      'dialog.directoryHint': 'This applies to the directory and everything below it. Change it to give another directory a default of its own.',
+      'dialog.directoryInvalid': 'Enter an absolute path.',
       'dialog.follow': 'Follow the global default ({model})',
       'dialog.followInherited': 'Follow the default of “{name}” ({model})',
       'dialog.model': 'Default model',
@@ -61,12 +72,12 @@ window.__ModuleLoader__.load({
       'dialog.loadFailed': 'Could not read the model list: {message}',
       'dialog.retry': 'Try again',
       'dialog.empty': 'No models are available. Add one in Settings → Models first.',
-      'dialog.stale': 'The previously chosen model is no longer available. Pick another one, or follow the parent workspace default.',
+      'dialog.stale': 'The previously chosen model is no longer available. Pick another one, or follow the parent default.',
       'dialog.staleInherited': 'The default set on “{name}” is no longer available. Pick another one here.',
       'dialog.cancel': 'Cancel',
       'dialog.save': 'Save',
       'dialog.saving': 'Saving…',
-      'dialog.saved': 'Saved. New sessions in this workspace will use the new default model.',
+      'dialog.saved': 'Saved. New sessions in this directory will use the new default model.',
       'dialog.saveFailed': 'Could not save: {message}',
       'dialog.conflict': 'These settings changed elsewhere. Close and reopen this dialog to see the latest values, then save again.',
       'dialog.close': 'Close',
@@ -82,8 +93,13 @@ window.__ModuleLoader__.load({
         border-radius: var(--dsw-radius-lg, 12px); outline: none; background: transparent;
         color: var(--dsw-alias-label-primary, currentColor);
         font-family: inherit; font-size: 14px; font-weight: 400; line-height: 22px; }
-      .dws-select:disabled { color: var(--dsw-alias-label-dimmed, currentColor); }
-      .dws-select:focus-visible { border-color: var(--dsw-alias-border-l3, currentColor); }
+      .dws-input { box-sizing: border-box; width: 100%; height: 44px; padding: 7px 14px;
+        border: 0.5px solid var(--dsw-alias-border-l4, color-mix(in srgb, currentColor 22%, transparent));
+        border-radius: var(--dsw-radius-lg, 12px); outline: none; background: transparent;
+        color: var(--dsw-alias-label-primary, currentColor);
+        font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 13px; font-weight: 400; line-height: 22px; }
+      .dws-select:disabled, .dws-input:disabled { color: var(--dsw-alias-label-dimmed, currentColor); }
+      .dws-select:focus-visible, .dws-input:focus-visible { border-color: var(--dsw-alias-border-l3, currentColor); }
       .dws-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, currentColor); }
       .dws-warning { color: var(--dsw-alias-state-warn-primary, currentColor); }
       .dws-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, currentColor); }
@@ -133,14 +149,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One comparable form of a workspace directory, matching the sidebar's tree:
-     * Windows separators fold to `/` without reading a POSIX backslash as one,
-     * trailing separators drop, and matching stays case-sensitive.
+     * One comparable form of a directory, matching the Host and the sidebar's
+     * tree: Windows separators fold to `/` without reading a POSIX backslash as
+     * one, trailing separators drop, and matching stays case-sensitive.
      */
     function folderPath(path) {
       if (typeof path !== 'string' || path.length === 0) return ''
       const windows = /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\')
       return (windows ? path.replaceAll('\\', '/') : path).replace(/\/+$/, '')
+    }
+
+    /** Whether a path is one the Host could match a Session's cwd against. */
+    function isAbsolute(path) {
+      return path.startsWith('/') || /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('\\\\')
     }
 
     /** The Workspace rows the client knows, or none when that service is absent. */
@@ -154,32 +175,57 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The record that models one workspace, mirroring the Host: its own record,
-     * else the nearest record of a Workspace above it in the directory tree.
-     * @returns {{ record: object, source?: string } | undefined}
+     * The directory one record belongs to, mirroring the Host: its own path, or
+     * the path of the Workspace an older record names.
      */
-    function governingRecord(records, rows, workspaceId) {
-      const own = records.find(candidate => candidate.workspaceId === workspaceId && candidate.defaultModel != null)
-      if (own !== undefined) return { record: own }
-      const self = rows.find(row => row.workspaceId === workspaceId)
-      const child = folderPath(self?.path)
-      if (child === '') return undefined
+    function recordPath(record, rows) {
+      const own = folderPath(record?.path)
+      if (own !== '') return own
+      const row = rows.find(candidate => candidate.workspaceId === record?.workspaceId)
+      return folderPath(row?.path)
+    }
+
+    /** The record that names one directory exactly, if any. */
+    function ownRecord(records, rows, path) {
+      const target = folderPath(path)
+      if (target === '') return null
+      return records.find(record => recordPath(record, rows) === target) ?? null
+    }
+
+    /**
+     * The record that governs one directory: its own, else the nearest record of
+     * a directory above it. A record below the directory never reaches it.
+     * @returns {{ record: object, path: string, own: boolean } | undefined}
+     */
+    function resolveRecord(records, rows, path) {
+      const target = folderPath(path)
+      if (target === '') return undefined
+
+      const own = ownRecord(records, rows, target)
+      if (own?.defaultModel != null) return { record: own, path: target, own: true }
+
       let best
       let length = -1
-      for (const row of rows) {
-        if (row.workspaceId === workspaceId) continue
-        const root = folderPath(row.path)
-        // The deepest ancestor wins; the workspace itself cannot be its own parent.
-        if (root.length <= length || child === root || !child.startsWith(`${root}/`)) continue
-        const record = records.find(candidate => candidate.workspaceId === row.workspaceId && candidate.defaultModel != null)
-        if (record === undefined) continue
-        best = { record, source: row.title ?? row.path }
+      for (const record of records) {
+        if (record?.defaultModel == null) continue
+        const root = recordPath(record, rows)
+        // The deepest ancestor wins; the directory itself is not its own parent.
+        if (root === '' || root.length <= length) continue
+        if (!target.startsWith(`${root}/`)) continue
+        best = { record, path: root, own: false }
         length = root.length
       }
       return best
     }
 
-    async function readState(ctx, workspaceId) {
+    /** What to call one directory in the dialog: its Workspace title, else the path. */
+    function nameOf(rows, path) {
+      const target = folderPath(path)
+      const row = rows.find(candidate => folderPath(candidate.path) === target)
+      return row?.title ?? target
+    }
+
+    async function readState(ctx, request) {
       const [settingsResult, catalogResult] = await Promise.all([
         ctx.remote.settings.describe(),
         ctx.remote.session.modelCatalog(),
@@ -191,26 +237,21 @@ window.__ModuleLoader__.load({
       const workspaces = Array.isArray(view.value?.workspaces)
         ? view.value.workspaces
         : []
-      const entry = workspaces.find(candidate => candidate.workspaceId === workspaceId) ?? null
-      // A workspace with no model of its own is modelled by the nearest ancestor
-      // that records one; the dialog names it so the picker is not misleading.
-      let inherited = null
-      if (entry?.defaultModel == null) {
-        const governing = governingRecord(workspaces, workspaceRows(ctx), workspaceId)
-        if (governing !== undefined && governing.source !== undefined) {
-          inherited = { name: governing.source, defaultModel: governing.record.defaultModel }
-        }
-      }
+      const rows = workspaceRows(ctx)
+      // The menu names the directory; an older Host that omits it falls back to
+      // the row of the Workspace it came from.
+      const row = rows.find(candidate => candidate.workspaceId === request.workspaceId)
+      const path = folderPath(request.path) === '' ? folderPath(row?.path) : folderPath(request.path)
       return {
         revision: view.revision,
         workspaces,
-        entry,
-        inherited,
+        rows,
+        path,
         catalog: catalogResult.value,
       }
     }
 
-    async function writeState(ctx, workspaceId, next, revision) {
+    async function writeState(ctx, next, revision) {
       try {
         const result = await ctx.remote.settings.mutate(
           SETTINGS_NS,
@@ -235,6 +276,7 @@ window.__ModuleLoader__.load({
     function DialogForm({ request, load, save, close, t }) {
       const [attempt, setAttempt] = React.useState(0)
       const [state, setState] = React.useState({ phase: 'loading' })
+      const [directory, setDirectory] = React.useState(request.path ?? '')
       const [selection, setSelection] = React.useState('')
       const [effort, setEffort] = React.useState('')
       const [saving, setSaving] = React.useState(false)
@@ -243,23 +285,40 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         let cancelled = false
         setState({ phase: 'loading' })
-        load(request.workspaceId).then((data) => {
+        load(request).then((data) => {
           if (cancelled) return
           setState({ phase: 'ready', ...data })
-          setSelection(data.entry?.defaultModel == null
+          const own = ownRecord(data.workspaces, data.rows, data.path)
+          setDirectory(data.path)
+          setSelection(own?.defaultModel == null
             ? ''
-            : keyOf(data.entry.defaultModel.provider, data.entry.defaultModel.model))
-          setEffort(data.entry?.defaultModel?.reasoningEffort ?? '')
+            : keyOf(own.defaultModel.provider, own.defaultModel.model))
+          setEffort(own?.defaultModel?.reasoningEffort ?? '')
         }, (error) => {
           if (!cancelled) setState({ phase: 'failed', message: messageOf(error) })
         })
         return () => { cancelled = true }
-      }, [request.workspaceId, load, attempt])
+      }, [request, load, attempt])
 
       const dismiss = () => { if (!saving) close() }
 
+      // The directory is editable, so the model shown is always the one that
+      // belongs to the directory in the field, not to the one the menu opened.
+      const onDirectory = (value) => {
+        setDirectory(value)
+        setFailure(null)
+        if (state.phase !== 'ready') return
+        const own = ownRecord(state.workspaces, state.rows, value)
+        setSelection(own?.defaultModel == null
+          ? ''
+          : keyOf(own.defaultModel.provider, own.defaultModel.model))
+        setEffort(own?.defaultModel?.reasoningEffort ?? '')
+      }
+
       const onSave = () => {
         if (saving || state.phase !== 'ready') return
+        const target = folderPath(directory)
+        if (target === '' || !isAbsolute(directory)) return
         setSaving(true)
         setFailure(null)
         const chosen = selection === ''
@@ -268,14 +327,19 @@ window.__ModuleLoader__.load({
             const [provider, model] = splitKey(selection)
             return { provider, model, ...(effort === '' ? {} : { reasoningEffort: effort }) }
           })()
-        const existing = state.workspaces.find(record => record.workspaceId === request.workspaceId)
-        const next = state.workspaces.filter(record => record.workspaceId !== request.workspaceId)
+        const existing = ownRecord(state.workspaces, state.rows, target)
+        const next = state.workspaces.filter(record => recordPath(record, state.rows) !== target)
         // A record is keyed on its model: clearing the model drops the whole
-        // record, which is what "follow the global default" means. A workspace
+        // record, which is what "follow the global default" means. A directory
         // without a record gains one on the first save, keeping any fields a
-        // future setting may have added.
-        if (chosen !== null) next.push({ ...existing, workspaceId: request.workspaceId, defaultModel: chosen })
-        save(request.workspaceId, next, state.revision).then((result) => {
+        // future setting may have added; an older record that named a Workspace
+        // turns into one that names the directory it resolved to.
+        if (chosen !== null) {
+          const record = { ...existing, path: target, defaultModel: chosen }
+          delete record.workspaceId
+          next.push(record)
+        }
+        save(next, state.revision).then((result) => {
           setSaving(false)
           if (result.ok) { close(); return }
           setFailure(result.conflict ? t('dialog.conflict') : t('dialog.saveFailed', { message: result.message }))
@@ -285,10 +349,12 @@ window.__ModuleLoader__.load({
         })
       }
 
-      const footer = state.phase === 'ready'
+      const ready = state.phase === 'ready'
+      const absolute = isAbsolute(directory)
+      const footer = ready
         ? [
           h(Button, { key: 'cancel', variant: 'outline', disabled: saving, onClick: dismiss }, t('dialog.cancel')),
-          h(Button, { key: 'save', variant: 'primary', disabled: saving, onClick: onSave },
+          h(Button, { key: 'save', variant: 'primary', disabled: saving || !absolute, onClick: onSave },
             saving ? t('dialog.saving') : t('dialog.save')),
         ]
         : [h(Button, { key: 'cancel', variant: 'outline', disabled: saving, onClick: dismiss }, t('dialog.cancel'))]
@@ -306,10 +372,14 @@ window.__ModuleLoader__.load({
         const empty = (catalog.groups ?? []).every(group => (group.models ?? []).length === 0)
         const chosen = selection === '' ? undefined : findModel(catalog, ...splitKey(selection))
         const efforts = chosen?.model.reasoning?.efforts ?? []
-        const stale = state.entry?.defaultModel != null
-          && findModel(catalog, state.entry.defaultModel.provider, state.entry.defaultModel.model) === undefined
+        const own = ownRecord(state.workspaces, state.rows, directory)
+        const stale = own?.defaultModel != null
+          && findModel(catalog, own.defaultModel.provider, own.defaultModel.model) === undefined
         const globalDefault = describeSelection(catalog, catalog.default.provider, catalog.default.model)
-        const inherited = state.inherited ?? null
+        const governing = resolveRecord(state.workspaces, state.rows, directory)
+        const inherited = governing !== undefined && !governing.own
+          ? { name: nameOf(state.rows, governing.path), defaultModel: governing.record.defaultModel }
+          : null
         const inheritedModel = inherited === null
           ? ''
           : describeSelection(catalog, inherited.defaultModel.provider, inherited.defaultModel.model)
@@ -318,6 +388,16 @@ window.__ModuleLoader__.load({
         const followLabel = inherited === null
           ? t('dialog.follow', { model: globalDefault })
           : t('dialog.followInherited', { name: inherited.name, model: inheritedModel })
+
+        const directoryInput = h('input', {
+          className: 'dws-input',
+          type: 'text',
+          'aria-label': t('dialog.directory'),
+          value: directory,
+          disabled: saving,
+          spellCheck: false,
+          onChange: (event) => onDirectory(event.target.value),
+        })
 
         const modelSelect = h('select', {
           className: 'dws-select',
@@ -350,6 +430,8 @@ window.__ModuleLoader__.load({
 
         body = h(React.Fragment, null,
           empty ? h('p', { className: 'dws-note' }, t('dialog.empty')) : null,
+          Field(t('dialog.directory'), directoryInput),
+          h('p', { className: 'dws-note' }, absolute ? t('dialog.directoryHint') : t('dialog.directoryInvalid')),
           empty ? null : Field(t('dialog.model'), modelSelect),
           effortSelect === null ? null : Field(t('dialog.effort'), effortSelect),
           stale ? h('p', { className: 'dws-note dws-warning' }, t('dialog.stale')) : null,
@@ -362,7 +444,7 @@ window.__ModuleLoader__.load({
       return h(Modal, {
         open: true,
         title: t('dialog.title'),
-        ...(state.phase === 'ready' ? { description: t('dialog.hint', { name: request.name }) } : {}),
+        ...(ready ? { description: t('dialog.hint', { name: nameOf(state.rows, directory) }) } : {}),
         closeLabel: t('dialog.close'),
         onClose: dismiss,
         footer,
@@ -390,21 +472,21 @@ window.__ModuleLoader__.load({
         return () => { style.remove() }
       }, 'workspace-settings: styles')
 
-      const open = (workspaceId, name) => {
-        request.set({ workspaceId, name, token: ++sequence })
+      const open = (target, name) => {
+        request.set({ workspaceId: target.workspaceId, path: target.path, name, token: ++sequence })
       }
 
-      const load = async (workspaceId) => {
+      const load = async (target) => {
         try {
-          return await readState(ctx, workspaceId)
+          return await readState(ctx, target)
         } catch (error) {
           if (messageOf(error) === 'missing namespace') throw new Error(t('dialog.missing'))
           throw error
         }
       }
 
-      const save = async (workspaceId, next, revision) => {
-        const result = await writeState(ctx, workspaceId, next, revision)
+      const save = async (next, revision) => {
+        const result = await writeState(ctx, next, revision)
         if (result.ok) ctx.contextMenus.notify(t('dialog.saved'), true)
         return result
       }
@@ -413,11 +495,11 @@ window.__ModuleLoader__.load({
         id: 'workspace-settings.open',
         target: 'workspace',
         order: 120,
-        resolve: ({ workspaceId, displayTitle }) => [{
+        resolve: ({ workspaceId, path, displayTitle }) => [{
           id: 'open',
           label: t('menu.open'),
           icon: { key: 'workspace-settings.open' },
-          run: () => open(workspaceId, displayTitle),
+          run: () => open({ workspaceId, path }, displayTitle),
         }],
       }), 'workspace-settings: workspace menu')
 
